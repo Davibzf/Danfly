@@ -61,7 +61,7 @@ Campos em Python (`None` = padrão da API): `mostrar_emitente_destinatario`, `oc
 ```python
 c = Chave.de("3526 1211 2223 3300 0181 5500 1000 0001 2311 2345 6780")
 c.valor, c.uf, c.ano, c.mes, c.competencia, c.cnpj, c.modelo, c.nome_modelo, c.serie, c.numero, c.tipo_emissao
-c.na_janela()        # está na janela de hoje?
+c.na_janela()  # está na janela de hoje?
 c.checar_consulta()  # levanta o mesmo erro que a API daria
 ```
 
