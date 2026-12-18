@@ -58,6 +58,9 @@ No Danfly, cada código vira uma exceção. Todas herdam de `ConsultaDanfeError`
 | `api_key_obrigatoria` | `ErroValidacao` | `somente_cache=True` sem `api_key` |
 | `erro_de_rede` | `ErroDeRede` | DNS, conexão ou tempo esgotado, depois das repetições |
 | `resposta_invalida` | `RespostaInesperada` | A API respondeu algo que não é o PDF/JSON/HTML esperado |
+| `resposta_muito_grande` | `RespostaInesperada` | A resposta passou de 32 MB (ajuste com `max_resposta_bytes`); o resto não é lido |
+| `chave_divergente` | `RespostaInesperada` | `consultar()` recebeu documento ou XML de outra chave; nada é salvo e o lote marca `erro` |
+| `xml_invalido` | `RespostaInesperada` | O XML devolvido por `consultar()` está malformado, não está em UTF-8 ou traz DTD/entidade |
 | `http_<status>` | conforme o status | A API respondeu erro sem código nenhum |
 
 Um código novo que a API venha a criar não quebra nada: ele cai na exceção do status HTTP (`400` → `ErroValidacao`, `5xx` → `ErroInterno`) com o `codigo` original preservado.

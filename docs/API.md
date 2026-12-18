@@ -17,6 +17,7 @@ from danfly import ConsultaDanfe, OpcoesEtiqueta, Chave
 | `limitador` | novo | Um `LimitadorLocal` para dividir entre vários clientes (ou threads) |
 | `transport` | `None` | Transporte `httpx` (testes, proxy) |
 | `dormir` | `time.sleep` | Função de espera (testes) |
+| `max_resposta_bytes` | `33554432` (32 MB) | Maior resposta lida; acima disso, `RespostaInesperada` com `resposta_muito_grande` |
 | `user_agent` | `danfly/<versão> (+https://github.com/Davibzf/Danfly)` | Identificação enviada à API |
 
 Use com `with` para fechar a conexão, ou chame `close()`. O atributo `ultimo_limite` guarda o último `InfoLimite` recebido.

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Union
+from xml.etree import ElementTree
 
 import httpx
 
@@ -40,6 +42,11 @@ from .privacidade import mascarar_texto
 URL_BASE = "https://consultadanfe.com"
 USER_AGENT = f"danfly/{__version__} (+https://github.com/Davibzf/Danfly)"
 ESPERAS_503 = (1, 2, 4, 8)
+# Maior resposta lida da API. Um JSON com PDF e XML de 5 MB em base64 fica bem abaixo disso.
+MAX_RESPOSTA_BYTES = 32 * 1024 * 1024
+MAX_MENSAGEM = 500
+_ID_DOCUMENTO = re.compile(r"^(?:NFe|CTe|MDFe|NFCom|BPe)?([A-Z0-9]{44})$")
+_CHAVE_EM_TAG = {"chNFe", "chCTe", "chMDFe"}
 
 XmlEntrada = Union[bytes, str, Path]  # noqa: UP007 (alias avaliado em 3.10)
 
@@ -61,6 +68,43 @@ def _ler_xml(xml: XmlEntrada, nome_padrao: str = "nota.xml") -> tuple[str, bytes
     if len(conteudo) > XML_MAX_BYTES:
         raise ArquivoMuitoGrande("arquivo_muito_grande", f"{nome} passa de 5 MB.", local=True)
     return nome, conteudo
+
+
+def chaves_no_xml(xml: bytes) -> set[str]:
+    """Chaves de acesso que o XML declara (``Id`` do ``infNFe``/``infCte``/``infMDFe`` e ``chNFe`` do protocolo).
+
+    XML com DTD ou entidade é recusado, assim como XML malformado.
+    """
+    if b"\x00" in xml:  # NF-e, CT-e e MDF-e são sempre UTF-8; UTF-16 esconderia um DTD da checagem abaixo
+        raise RespostaInesperada("xml_invalido", "O XML da resposta não está em UTF-8.")
+    if b"<!DOCTYPE" in xml or b"<!ENTITY" in xml:
+        raise RespostaInesperada("xml_invalido", "O XML da resposta traz DTD ou entidade.")
+    try:
+        raiz = ElementTree.fromstring(xml)
+    except ElementTree.ParseError as exc:
+        raise RespostaInesperada("xml_invalido", "O XML da resposta não é válido.") from exc
+    chaves: set[str] = set()
+    for no in raiz.iter():
+        local = no.tag.rsplit("}", 1)[-1] if isinstance(no.tag, str) else ""
+        if local in ("infNFe", "infCte", "infMDFe"):
+            achado = _ID_DOCUMENTO.match(no.attrib.get("Id", ""))
+            if achado:
+                chaves.add(achado.group(1))
+        elif local in _CHAVE_EM_TAG and (no.text or "").strip():
+            chaves.add(no.text.strip())
+    return chaves
+
+
+def conferir_chave(documento: Documento, chave: str) -> None:
+    """Garante que o documento devolvido é da chave pedida (campo ``chave`` e, se houver, o XML)."""
+    if documento.chave and documento.chave != chave:
+        raise RespostaInesperada("chave_divergente", "A API devolveu um documento de outra chave.")
+    if documento.xml:
+        if len(documento.xml) > XML_MAX_BYTES:
+            raise RespostaInesperada("xml_invalido", "O XML da resposta passa de 5 MB.")
+        declaradas = chaves_no_xml(documento.xml)
+        if declaradas and declaradas != {chave}:
+            raise RespostaInesperada("chave_divergente", "O XML devolvido pela API é de outra chave.")
 
 
 def _b64(valor: Any) -> bytes | None:
@@ -105,6 +149,7 @@ class ConsultaDanfe:
         transport: httpx.BaseTransport | None = None,
         dormir: Callable[[float], None] = time.sleep,
         user_agent: str = USER_AGENT,
+        max_resposta_bytes: int = MAX_RESPOSTA_BYTES,
     ):
         cabecalhos = {"User-Agent": user_agent}
         if api_key:
@@ -116,6 +161,7 @@ class ConsultaDanfe:
         self.limitador = limitador if limitador is not None else (LimitadorLocal(dormir=dormir) if respeitar_limites else None)
         self.ultimo_limite: InfoLimite | None = None
         self._tem_api_key = bool(api_key)
+        self.max_resposta_bytes = max_resposta_bytes
         self._segredos: tuple[str, ...] = (api_key,) if api_key else ()
 
     def __repr__(self) -> str:
@@ -152,7 +198,10 @@ class ConsultaDanfe:
             corpo["cache_only"] = True
         cabecalhos = {"Accept": "application/pdf"} if formato == "pdf" else {"Accept": "application/json"}
         resposta = self._enviar(GRUPO_CONSULTA, "/api/v1/consulta", json=corpo, headers=cabecalhos)
-        return self._documento(resposta, chave_padrao=chave)
+        documento = self._documento(resposta, chave_padrao=chave)
+        if isinstance(documento, Documento):
+            conferir_chave(documento, chave)
+        return documento
 
     def danfe(self, xml: XmlEntrada, *, tipo: str | None = None, formato: str = "json") -> Documento | MultiplasChaves:
         """``POST /api/v1/danfe``: gera o PDF de qualquer DF-e a partir do XML, sem janela de datas."""
@@ -226,7 +275,7 @@ class ConsultaDanfe:
             if self.limitador is not None and not self._tem_api_key:
                 self.limitador.aguardar(grupo)
             try:
-                resposta = self._http.post(caminho, **kwargs)
+                resposta = self._post_limitado(caminho, **kwargs)
             except httpx.TransportError as exc:
                 if tentativa < self.tentativas:
                     tentativa += 1
@@ -258,6 +307,33 @@ class ConsultaDanfe:
                     continue
             raise erro
 
+    def _post_limitado(self, caminho: str, **kwargs: Any) -> httpx.Response:
+        """POST que lê no máximo ``max_resposta_bytes`` (já descomprimidos) e corta o resto."""
+        requisicao = self._http.build_request("POST", caminho, **kwargs)
+        resposta = self._http.send(requisicao, stream=True)
+        grande_demais = RespostaInesperada("resposta_muito_grande", "A resposta da API é grande demais.", status_http=resposta.status_code)
+        try:
+            declarado = resposta.headers.get("content-length", "")
+            if declarado.isdigit() and int(declarado) > self.max_resposta_bytes:
+                raise grande_demais
+            partes: list[bytes] = []
+            total = 0
+            for pedaco in resposta.iter_bytes():
+                total += len(pedaco)
+                if total > self.max_resposta_bytes:
+                    raise grande_demais
+                partes.append(pedaco)
+        finally:
+            resposta.close()
+        cabecalhos = [
+            (nome, valor)
+            for nome, valor in resposta.headers.multi_items()
+            if nome.lower() not in ("content-encoding", "content-length", "transfer-encoding")
+        ]
+        return httpx.Response(
+            resposta.status_code, headers=cabecalhos, content=b"".join(partes), request=requisicao, extensions=resposta.extensions
+        )
+
     def _erro(self, resposta: httpx.Response) -> ConsultaDanfeError:
         try:
             corpo = resposta.json()
@@ -271,7 +347,7 @@ class ConsultaDanfe:
             or (corpo.get("error") if isinstance(corpo.get("error"), str) and corpo.get("error") != "rate_limit_exceeded" else None)
             or ("pendente" if resposta.status_code == 202 else f"http_{resposta.status_code}")
         )
-        mensagem = mascarar_texto(corpo.get("message") or resposta.reason_phrase or "Erro sem mensagem.", self._segredos)
+        mensagem = mascarar_texto(corpo.get("message") or resposta.reason_phrase or "Erro sem mensagem.", self._segredos)[:MAX_MENSAGEM]
         extra = {
             k: mascarar_texto(v, self._segredos) if isinstance(v, str) else v
             for k, v in corpo.items()
@@ -329,4 +405,4 @@ class ConsultaDanfe:
         )
 
 
-__all__ = ["ConsultaDanfe", "URL_BASE", "NotaPendente"]
+__all__ = ["ConsultaDanfe", "URL_BASE", "NotaPendente", "chaves_no_xml", "conferir_chave"]

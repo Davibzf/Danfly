@@ -24,7 +24,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 
 from .chave import FORMATO, SEPARADORES, Chave, digito_verificador, extrair_chaves, valor
-from .cliente import ConsultaDanfe
+from .cliente import ConsultaDanfe, conferir_chave
 from .erros import (
     ConsultaDanfeError,
     Cota404CNPJ,
@@ -36,6 +36,8 @@ from .erros import (
 from .limites import COTA_404_POR_IP_DIA
 
 MAX_404_PADRAO = COTA_404_POR_IP_DIA - 50
+MAX_TEXTO_RESUMO = 300
+PREFIXOS_FORMULA = ("=", "+", "-", "@", "\t", "\r")
 ARQUIVO_ESTADO = "danfly-lote.json"
 ARQUIVO_RESUMO = "danfly-resumo.csv"
 
@@ -122,8 +124,8 @@ class EstadoLote:
     def registrar(self, chave: str, status: str, *, codigo: str = "", mensagem: str = "", arquivo: str = "") -> None:
         self.itens[chave] = {
             "status": status,
-            "codigo": codigo,
-            "mensagem": mensagem,
+            "codigo": _texto_curto(codigo),
+            "mensagem": _texto_curto(mensagem),
             "arquivo": arquivo,
             "quando": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         }
@@ -140,8 +142,23 @@ class EstadoLote:
             escritor = csv.writer(arquivo, delimiter=";")
             escritor.writerow(["chave", "status", "codigo", "mensagem", "arquivo", "quando"])
             for chave, item in self.itens.items():
-                escritor.writerow([chave, *(item.get(campo, "") for campo in ("status", "codigo", "mensagem", "arquivo", "quando"))])
+                campos = (item.get(campo, "") for campo in ("status", "codigo", "mensagem", "arquivo", "quando"))
+                escritor.writerow([_celula(chave), *(_celula(_texto_curto(campo)) for campo in campos)])
         return caminho
+
+
+def _texto_curto(texto: object) -> str:
+    """Texto externo de uma linha, sem caracteres de controle e com tamanho limitado."""
+    limpo = "".join(ch if ch.isprintable() else " " for ch in str(texto or ""))
+    return limpo[:MAX_TEXTO_RESUMO]
+
+
+def _celula(texto: object) -> str:
+    """Célula de CSV que Excel e LibreOffice leem como texto, nunca como fórmula."""
+    valor_ = str(texto if texto is not None else "")
+    if valor_.startswith(PREFIXOS_FORMULA) or valor_.lstrip(" ").startswith(PREFIXOS_FORMULA):
+        return "'" + valor_
+    return valor_
 
 
 Progresso = Callable[[int, int, str, str], None]
@@ -214,6 +231,12 @@ def consultar_lote(
             estado.registrar(texto, FORA_DA_JANELA, codigo=erro.codigo, mensagem=erro.mensagem)
             _avisar(progresso, indice, total, texto, FORA_DA_JANELA)
             continue
+        except ConsultaDanfeError as erro:
+            estado.registrar(texto, ERRO, codigo=erro.codigo, mensagem=erro.mensagem)
+            _avisar(progresso, indice, total, texto, ERRO)
+            continue
+        try:
+            conferir_chave(documento, texto)  # o cliente já confere; aqui protege clientes trocados ou simulados
         except ConsultaDanfeError as erro:
             estado.registrar(texto, ERRO, codigo=erro.codigo, mensagem=erro.mensagem)
             _avisar(progresso, indice, total, texto, ERRO)

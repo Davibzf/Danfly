@@ -18,6 +18,9 @@ Não há telemetria. A única conexão de rede é com a URL base configurada.
 - Respostas conferidas: PDF precisa começar com `%PDF-`, HTML precisa vir como `text/html`, base64 inválido vira `RespostaInesperada`.
 - O estado do lote é gravado em arquivo temporário e trocado de uma vez (`os.replace`), para não corromper se o processo cair.
 - Arquivos acima de 5 MB não são lidos para envio.
+- A resposta da API é lida até 32 MB (`max_resposta_bytes`); acima disso a leitura para e vira `resposta_muito_grande`. Mensagens de erro externas são cortadas em 500 caracteres.
+- Em `consultar()`, o campo `chave` da resposta e as chaves declaradas no XML (`Id` do `infNFe` e `chNFe` do protocolo) precisam ser a chave pedida; senão vira `chave_divergente` e o lote não salva nem marca a nota como `ok`. XML com DTD ou entidade é recusado.
+- No `danfly-resumo.csv`, todo texto é gravado como literal: campo que começa com `=`, `+`, `-`, `@`, tabulação ou quebra de linha ganha um apóstrofo, e mensagens externas ficam numa linha só, com até 300 caracteres.
 - Mensagens de erro vindas da API passam por `danfly.privacidade.mascarar_texto`: a `X-Api-Key` é removida e chave de acesso, CNPJ e CPF ficam só com o começo e o fim. A CLI aplica o mesmo às mensagens que imprime em `stderr`.
 
 ## Cuidados de quem usa
