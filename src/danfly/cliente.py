@@ -35,6 +35,7 @@ from .limites import (
     retry_after,
 )
 from .modelos import TIPOS_UPLOAD, Documento, MultiplasChaves, OpcoesEtiqueta
+from .privacidade import mascarar_texto
 
 URL_BASE = "https://consultadanfe.com"
 USER_AGENT = f"danfly/{__version__} (+https://github.com/Davibzf/Danfly)"
@@ -83,6 +84,12 @@ class ConsultaDanfe:
     antes de enviar e repete sozinho só o que vale repetir: ``limite_minuto``
     (esperando o ``Retry-After``), ``503`` (1 s, 2 s, 4 s, 8 s) e falhas de
     rede. Cotas diárias de 404 nunca são repetidas.
+
+    O que vai para a API: ``consultar`` envia só a chave e o formato;
+    ``danfe``, ``etiqueta``, ``simplificado`` e ``etiquetas_html`` enviam o
+    XML inteiro (com dados do emitente e do destinatário) e as opções. A
+    ``api_key`` vai só no cabeçalho ``X-Api-Key`` e é tirada das mensagens de
+    erro, que também mascaram chave de acesso, CNPJ e CPF.
     """
 
     def __init__(
@@ -109,6 +116,11 @@ class ConsultaDanfe:
         self.limitador = limitador if limitador is not None else (LimitadorLocal(dormir=dormir) if respeitar_limites else None)
         self.ultimo_limite: InfoLimite | None = None
         self._tem_api_key = bool(api_key)
+        self._segredos: tuple[str, ...] = (api_key,) if api_key else ()
+
+    def __repr__(self) -> str:
+        chave = "configurada" if self._tem_api_key else "ausente"
+        return f"<ConsultaDanfe url_base={str(self._http.base_url)!r} api_key={chave}>"
 
     # Ciclo de vida -------------------------------------------------------------------------
     def __enter__(self) -> ConsultaDanfe:
@@ -259,8 +271,12 @@ class ConsultaDanfe:
             or (corpo.get("error") if isinstance(corpo.get("error"), str) and corpo.get("error") != "rate_limit_exceeded" else None)
             or ("pendente" if resposta.status_code == 202 else f"http_{resposta.status_code}")
         )
-        mensagem = str(corpo.get("message") or resposta.reason_phrase or "Erro sem mensagem.")
-        extra = {k: v for k, v in corpo.items() if k not in ("error", "error_code", "message", "retry_after")}
+        mensagem = mascarar_texto(corpo.get("message") or resposta.reason_phrase or "Erro sem mensagem.", self._segredos)
+        extra = {
+            k: mascarar_texto(v, self._segredos) if isinstance(v, str) else v
+            for k, v in corpo.items()
+            if k not in ("error", "error_code", "message", "retry_after")
+        }
         classe = classe_para(codigo, resposta.status_code)
         return classe(codigo, mensagem, status_http=resposta.status_code, retry_after=retry_after(resposta.headers, corpo), extra=extra)
 

@@ -10,6 +10,8 @@ Códigos de saída:
 from __future__ import annotations
 
 import argparse
+import getpass
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -21,15 +23,32 @@ from .erros import ConsultaDanfeError, ErroValidacao, LimiteExcedido
 from .limites import TABELA
 from .lote import ARQUIVO_RESUMO, MAX_404_PADRAO, consultar_lote, ler_linhas
 from .modelos import COLUNAS_PRODUTOS, TIPOS_UPLOAD, Documento, MultiplasChaves, OpcoesEtiqueta
+from .privacidade import mascarar_texto
 
 SAIDA_OK = 0
 SAIDA_API = 1
 SAIDA_USO = 2
 SAIDA_LIMITE = 3
 
+VARIAVEL_API_KEY = "DANFLY_API_KEY"
+AVISO_API_KEY_ARGUMENTO = (
+    "Aviso: --api-key fica no histórico do shell e na lista de processos. "
+    f"Prefira a variável de ambiente {VARIAVEL_API_KEY} ou --pedir-api-key."
+)
+
+
+def _api_key(args: argparse.Namespace) -> str | None:
+    """X-Api-Key legada: argumento (desaconselhado), digitada sem eco ou da variável de ambiente."""
+    if getattr(args, "api_key", None):
+        print(AVISO_API_KEY_ARGUMENTO, file=sys.stderr)
+        return args.api_key
+    if getattr(args, "pedir_api_key", False):
+        return getpass.getpass("X-Api-Key (não aparece na tela): ").strip() or None
+    return os.environ.get(VARIAVEL_API_KEY, "").strip() or None
+
 
 def _cliente(args: argparse.Namespace) -> ConsultaDanfe:
-    return ConsultaDanfe(url_base=args.url, timeout=args.timeout, api_key=args.api_key)
+    return ConsultaDanfe(url_base=args.url, timeout=args.timeout, api_key=_api_key(args))
 
 
 def _opcoes(args: argparse.Namespace, *, html: bool = False) -> OpcoesEtiqueta:
@@ -177,12 +196,21 @@ def criar_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="danfly",
         description="Cliente não oficial da API pública do Consulta DANFE: DANFE por chave ou XML, etiquetas e lote.",
-        epilog="Limites e regras de uso: danfly limites",
+        epilog=(
+            "'validar' e 'limites' não usam a rede. 'consultar' e 'lote' enviam a chave de acesso a consultadanfe.com; "
+            "'danfe', 'etiqueta', 'simplificado' e 'etiquetas' enviam o XML inteiro. Limites e regras de uso: danfly limites"
+        ),
     )
     parser.add_argument("--version", action="version", version=f"danfly {__version__}")
     parser.add_argument("--url", default=URL_BASE, help=argparse.SUPPRESS)
     parser.add_argument("--timeout", type=float, default=60.0, help="tempo máximo por requisição, em segundos (padrão 60)")
-    parser.add_argument("--api-key", default=None, help="X-Api-Key legada, se você tiver uma (não há chaves novas)")
+    chave_api = parser.add_mutually_exclusive_group()
+    chave_api.add_argument(
+        "--api-key",
+        default=None,
+        help=f"X-Api-Key legada (desaconselhado: fica no histórico; prefira {VARIAVEL_API_KEY} ou --pedir-api-key)",
+    )
+    chave_api.add_argument("--pedir-api-key", action="store_true", help="digitar a X-Api-Key legada sem eco na tela")
     sub = parser.add_subparsers(dest="comando", required=True, metavar="comando")
 
     p = sub.add_parser("validar", help="confere chaves localmente, sem chamar a API")
@@ -236,16 +264,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         return args.func(args)
     except LimiteExcedido as erro:
         espera = f" Tente de novo em {erro.retry_after} s." if erro.retry_after else ""
-        print(f"Limite atingido ({erro.codigo}): {erro.mensagem}{espera}", file=sys.stderr)
+        print(f"Limite atingido ({erro.codigo}): {mascarar_texto(erro.mensagem)}{espera}", file=sys.stderr)
         return SAIDA_LIMITE
     except ErroValidacao as erro:
-        print(f"Entrada inválida ({erro.codigo}): {erro.mensagem}", file=sys.stderr)
+        print(f"Entrada inválida ({erro.codigo}): {mascarar_texto(erro.mensagem)}", file=sys.stderr)
         return SAIDA_USO
     except ConsultaDanfeError as erro:
-        print(f"Erro da API ({erro.codigo}): {erro.mensagem}", file=sys.stderr)
+        print(f"Erro da API ({erro.codigo}): {mascarar_texto(erro.mensagem)}", file=sys.stderr)
         return SAIDA_API
     except (OSError, ValueError) as erro:
-        print(f"Erro: {erro}", file=sys.stderr)
+        print(f"Erro: {mascarar_texto(erro)}", file=sys.stderr)
         return SAIDA_USO
     except KeyboardInterrupt:
         print("\nInterrompido. No lote, rode o mesmo comando para continuar.", file=sys.stderr)

@@ -9,7 +9,7 @@ from danfly import ConsultaDanfe, OpcoesEtiqueta, Chave
 | Parâmetro | Padrão | Para quê |
 | --- | --- | --- |
 | `url_base` | `https://consultadanfe.com` | Endereço da API |
-| `api_key` | `None` | `X-Api-Key` legada. Com ela, o limitador local é desligado e `somente_cache` passa a valer |
+| `api_key` | `None` | `X-Api-Key` legada. Com ela, o limitador local é desligado e `somente_cache` passa a valer. Leia de uma variável de ambiente (`os.environ["DANFLY_API_KEY"]`), não deixe no código |
 | `timeout` | `60.0` | Segundos por requisição |
 | `tentativas` | `3` | Repetições para `limite_minuto`, `503` e falhas de rede |
 | `validar_localmente` | `True` | Confere chave, modelo e janela antes de `consultar()` |

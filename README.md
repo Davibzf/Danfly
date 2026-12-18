@@ -65,6 +65,23 @@ Etiquetas aceitam `--sem-emitente`, `--ocultar-cpf`, `--sem-produtos`, `--coluna
 
 **Códigos de saída:** `0` deu certo · `1` a API recusou ou falhou · `2` entrada inválida · `3` limite ou cota atingido.
 
+### O que cada comando envia
+
+Tudo vai para `consultadanfe.com`, em HTTPS, um serviço de terceiros sem vínculo com o Danfly. Só envie notas que você tem direito de consultar.
+
+| Comando | Vai para a API | Fica só no seu computador |
+| --- | --- | --- |
+| `validar`, `limites` | Nada: não abrem conexão | Tudo |
+| `consultar`, `lote` | A chave de acesso (44 caracteres) e o formato pedido | O arquivo de chaves, o andamento e o resumo do lote |
+| `danfe` | O **XML inteiro**, com emitente, destinatário (CPF/CNPJ, endereço), itens e valores, e o nome do arquivo | O caminho da pasta |
+| `etiqueta`, `simplificado`, `etiquetas` | O **XML inteiro** de cada nota e as opções da etiqueta | O caminho da pasta |
+
+Para conferir chaves sem enviar nada, use `danfly validar`. Não há geração de DANFE local: se o XML não pode sair da empresa, use um gerador de DANFE instalado na sua máquina em vez do `danfe` e das etiquetas.
+
+### X-Api-Key legada
+
+Quem tem uma `X-Api-Key` antiga pode passá-la pela variável de ambiente `DANFLY_API_KEY` ou digitá-la sem eco com `--pedir-api-key`. O argumento `--api-key` continua aceito por compatibilidade, mas fica no histórico do shell e na lista de processos; a CLI avisa quando ele é usado. A chave vai só no cabeçalho `X-Api-Key` e é tirada das mensagens de erro.
+
 ## Biblioteca
 
 ```python
